@@ -99,22 +99,18 @@ export function setRigidBodyDescCcdEnabled(desc, enabled) {
   return desc.setCcdEnabled(enabled);
 }
 
+export function setRigidBodyDescEnabledRotations(desc, rx, ry, rz) {
+  return desc.enabledRotations(rx, ry, rz);
+}
+
 // === RIGID BODY CREATION & ACCESS ===
 
-export function createRigidBody(world, desc) {
+export function createRigidBody(desc, world) {
   return world.createRigidBody(desc);
 }
 
-export function getRigidBody(world, handle) {
-  const body = world.getRigidBody(handle);
-  if (body === null || body === undefined) {
-    return Result$Error();
-  }
-  return Result$Ok(body);
-}
-
-export function removeRigidBody(world, handle) {
-  world.removeRigidBody(world.getRigidBody(handle));
+export function removeBody(world, body) {
+  world.removeRigidBody(body);
 }
 
 // === RIGID BODY PROPERTIES ===
@@ -239,41 +235,35 @@ export function setColliderDescRotation(desc, x, y, z, w) {
   return desc.setRotation({ x, y, z, w });
 }
 
-export function collisionGroups(membership, filter) {
-  // Upper 16 bits = membership, lower 16 bits = filter
-  return ((membership & 0xFFFF) << 16) | (filter & 0xFFFF);
-}
 
 export function setColliderDescCollisionGroups(desc, groups) {
-  return desc.setCollisionGroups(Number(groups));
+  return desc.setCollisionGroups(groups);
+}
+
+export function setColliderDescActiveEvents(desc, events) {
+  if (events == true) {
+    return desc.setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS);
+  }
+  return desc;
 }
 
 // === COLLIDER CREATION ===
 
-export function createCollider(world, desc, parentHandle) {
-  const parent = world.getRigidBody(parentHandle);
-  return world.createCollider(desc, parent);
+export function createCollider(desc, world, parentBody) {
+  return world.createCollider(desc, parentBody);
 }
 
-export function removeCollider(world, handle) {
-  world.removeCollider(world.getCollider(handle), true);
+export function colliderId(collider) {
+  return collider.handle;
 }
 
-export function getColliderParent(world, handle) {
-  const collider = world.getCollider(handle);
-  if (!collider) {
-    return Result$Error();
-  }
-  const parent = collider.parent();
-  if (parent === null || parent === undefined) {
-    return Result$Error();
-  }
-  return Result$Ok(parent);
+export function removeCollider(world, collider) {
+  world.removeCollider(collider, true);
 }
 
 // === RAYCASTING ===
 
-export function castRay(world, originX, originY, originZ, dirX, dirY, dirZ, maxToi, solid) {
+export function castRayRaw(world, originX, originY, originZ, dirX, dirY, dirZ, maxToi, solid) {
   const ray = new RAPIER.Ray(
     { x: originX, y: originY, z: originZ },
     { x: dirX, y: dirY, z: dirZ }
@@ -285,118 +275,35 @@ export function castRay(world, originX, originY, originZ, dirX, dirY, dirZ, maxT
     return Result$Error();
   }
 
-  // Store ray and hit info for later retrieval
-  return Result$Ok({
-    _ray: ray,
-    _hit: hit,
-    _world: world,
-  });
-}
+  const collider = world.getCollider(hit.collider);
 
-export function getRaycastHitPoint(hitData) {
-  const point = hitData._ray.pointAt(hitData._hit.toi);
-  return [point.x, point.y, point.z];
-}
-
-export function getRaycastHitNormal(hitData) {
-  const collider = hitData._world.getCollider(hitData._hit.collider);
-  const normal = collider.castRayAndGetNormal(hitData._ray, hitData._hit.toi, true);
-  if (normal) {
-    return [normal.normal.x, normal.normal.y, normal.normal.z];
+  // If the collider was removed between the ray hit and now, return Error
+  if (!collider) {
+    return Result$Error();
   }
-  return [0, 1, 0]; // Default up normal
-}
 
-export function getRaycastHitCollider(hitData) {
-  return hitData._hit.collider;
-}
+  const point = ray.pointAt(hit.timeOfImpact);
 
-export function getRaycastHitToi(hitData) {
-  return hitData._hit.toi;
+  return Result$Ok([
+    [point.x, point.y, point.z],
+    collider,
+    hit.timeOfImpact
+  ]);
 }
 
 // === COLLISION EVENTS ===
 
-export function drainCollisionEvents(world) {
+export function drainCollisionEventsRaw(world) {
   const events = [];
 
   world._eventQueue.drainCollisionEvents((handle1, handle2, started) => {
-    events.push({
-      _type: started ? "started" : "stopped",
-      _collider1: handle1,
-      _collider2: handle2,
-      _sensor: false, // Will be determined below
-    });
+    const c1 = world.getCollider(handle1);
+    const c2 = world.getCollider(handle2);
+    // Skip events where either collider was removed
+    if (!c1 || !c2) return;
+    const isSensor = c1.isSensor() || c2.isSensor();
+    events.push([c1, c2, started, isSensor]);
   });
 
-  // Check if either collider is a sensor
-  for (const event of events) {
-    const c1 = world.getCollider(event._collider1);
-    const c2 = world.getCollider(event._collider2);
-    event._sensor = (c1 && c1.isSensor()) || (c2 && c2.isSensor());
-  }
-
   return toList(events);
-}
-
-export function getCollisionEventType(event) {
-  return event._type;
-}
-
-export function getCollisionEventColliders(event) {
-  return [event._collider1, event._collider2];
-}
-
-export function isCollisionEventSensor(event) {
-  return event._sensor;
-}
-
-// === CHARACTER CONTROLLER ===
-
-export function createCharacterController(offset) {
-  return new RAPIER.KinematicCharacterController(offset);
-}
-
-export function computeCharacterMovement(controller, world, colliderHandle, desiredX, desiredY, desiredZ) {
-  const collider = world.getCollider(colliderHandle);
-
-  controller.computeColliderMovement(
-    collider,
-    { x: desiredX, y: desiredY, z: desiredZ },
-    RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
-    null
-  );
-
-  const movement = controller.computedMovement();
-  return [movement.x, movement.y, movement.z];
-}
-
-export function isCharacterGrounded(controller) {
-  return controller.computedGrounded();
-}
-
-export function setCharacterAutostep(controller, maxHeight, minWidth, includeDynamic) {
-  controller.enableAutostep(maxHeight, minWidth, includeDynamic);
-}
-
-export function setCharacterMaxSlopeClimbAngle(controller, angle) {
-  controller.setMaxSlopeClimbAngle(angle);
-}
-
-/**
- * Get the RAPIER module reference for use by other FFI modules.
- */
-export function getRapier() {
-  return RAPIER;
-}
-
-// === UTILITIES ===
-
-export function handleToInt(handle) {
-  // Rapier handles have a raw() method or can be used directly as numbers
-  return typeof handle.raw === 'function' ? handle.raw() : Number(handle);
-}
-
-export function colliderHandleToInt(handle) {
-  return typeof handle.raw === 'function' ? handle.raw() : Number(handle);
 }
