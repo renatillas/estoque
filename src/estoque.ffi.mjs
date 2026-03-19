@@ -14,7 +14,7 @@ let RAPIER = null;
  */
 export async function init() {
   if (RAPIER !== null) {
-    return Result$Ok();
+    return Result$Ok(RAPIER);
   }
 
   try {
@@ -22,7 +22,7 @@ export async function init() {
     const rapierModule = await import("@dimforge/rapier3d-compat");
     await rapierModule.default.init();
     RAPIER = rapierModule.default;
-    return Result$Ok(undefined);
+    return Result$Ok(RAPIER);
   } catch (e) {
     return Result$Error(e.message || "Failed to initialize Rapier");
   }
@@ -30,7 +30,7 @@ export async function init() {
 
 // === WORLD ===
 
-export function createWorld(gravityX, gravityY, gravityZ) {
+export function createWorld(_physics, gravityX, gravityY, gravityZ) {
   const gravity = { x: gravityX, y: gravityY, z: gravityZ };
   const world = new RAPIER.World(gravity);
 
